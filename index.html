@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en" >
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Calendar</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      background: #222;
+      color: #fff;
+      text-align: center;
+      margin: 0;
+    }
+    .calendar {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 2px;
+      padding: 5px;
+    }
+    .day, .header {
+      padding: 10px;
+      background: #333;
+      border-radius: 5px;
+      cursor: pointer;
+      user-select: none;
+      position: relative;
+    }
+    .header {
+      background: #444;
+      font-weight: bold;
+      cursor: default;
+    }
+    .holiday {
+      background: green !important;
+      color: white;
+      font-weight: bold;
+    }
+    .event {
+      background: #ff9800 !important;
+      color: black;
+      font-weight: bold;
+    }
+    .nav {
+      margin: 10px 0;
+    }
+    button {
+      padding: 5px 10px;
+      margin: 0 5px;
+      border: none;
+      background: #555;
+      color: #fff;
+      border-radius: 5px;
+    }
+    button:hover {
+      background: #777;
+    }
+    .add-event-form {
+      margin: 10px 0;
+    }
+    input, select {
+      padding: 5px;
+      margin: 3px;
+    }
+    /* Popup overlay */
+    #popupOverlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.8);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 999;
+    }
+    #popup {
+      background: #333;
+      padding: 20px;
+      border-radius: 10px;
+      max-width: 350px;
+      width: 90%;
+      box-shadow: 0 0 10px #000;
+      text-align: left;
+      max-height: 80vh;
+      overflow-y: auto;
+    }
+    #popup h2 {
+      margin-top: 0;
+    }
+    .event-item {
+      background: #ffa726;
+      margin: 6px 0;
+      padding: 6px 10px;
+      border-radius: 6px;
+      color: black;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .event-item button {
+      background: #c33;
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-weight: bold;
+      color: white;
+      cursor: pointer;
+      border: none;
+    }
+  </style>
+</head>
+<body>
+
+<h1 id="month-year"></h1>
+<div class="nav">
+  <button id="prevBtn">◀ Prev</button>
+  <button id="nextBtn">Next ▶</button>
+</div>
+
+<div class="calendar" id="calendar"></div>
+
+<div class="add-event-form">
+  <input type="date" id="event-date" />
+  <input type="text" id="event-name" placeholder="Event name" maxlength="30" />
+  <button id="addEventBtn">Add Event</button>
+</div>
+
+<!-- Popup -->
+<div id="popupOverlay">
+  <div id="popup">
+    <h2 id="popup-date"></h2>
+    <div id="popup-events"></div>
+    <button id="backBtn" style="margin-top: 10px; width: 100%;">Back</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const monthYearEl = document.getElementById("month-year");
+  const calendarEl = document.getElementById("calendar");
+  const popupOverlay = document.getElementById("popupOverlay");
+  const popupDate = document.getElementById("popup-date");
+  const popupEvents = document.getElementById("popup-events");
+  const backBtn = document.getElementById("backBtn");
+  const prevBtn = document.getElementById("prevBtn");
+  const nextBtn = document.getElementById("nextBtn");
+  const addEventBtn = document.getElementById("addEventBtn");
+  const dateInput = document.getElementById("event-date");
+  const nameInput = document.getElementById("event-name");
+
+  let currentMonth = new Date().getMonth();
+  let currentYear = new Date().getFullYear();
+
+  // Events stored as { "YYYY-MM-DD": [ "event 1", "event 2", ... ] }
+  let events = JSON.parse(localStorage.getItem("events")) || {};
+
+  function renderCalendar(month, year) {
+    calendarEl.innerHTML = "";
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const holidays = getHolidays(year);
+
+    const daysOfWeek = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    daysOfWeek.forEach(d => {
+      const header = document.createElement("div");
+      header.className = "header";
+      header.innerText = d;
+      calendarEl.appendChild(header);
+    });
+
+    for (let i = 0; i < firstDay; i++) {
+      calendarEl.appendChild(document.createElement("div"));
+    }
+
+    const today = new Date();
+    const todayStr = formatDate(today);
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateKey = `${year}-${String(month+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+      const dayEl = document.createElement("div");
+      dayEl.className = "day";
+      dayEl.innerText = day;
+      dayEl.style.textAlign = "left";
+      dayEl.style.paddingLeft = "8px";
+
+      if (dateKey === todayStr) {
+        dayEl.style.border = "2px solid #0f0";
+        dayEl.style.fontWeight = "bold";
+      }
+
+      const hasHoliday = holidays[dateKey];
+      const hasEvents = events[dateKey] && events[dateKey].length > 0;
+
+      if (hasHoliday) {
+        dayEl.classList.add("holiday");
+        dayEl.title = holidays[dateKey];
+      }
+      if (hasEvents) {
+        dayEl.classList.add("event");
+        // Show combined event titles as tooltip (max 100 chars)
+        let tooltip = events[dateKey].join(", ");
+        if(tooltip.length > 100) tooltip = tooltip.slice(0, 97) + "...";
+        dayEl.title = tooltip;
+      }
+
+      dayEl.onclick = () => showPopup(dateKey, hasHoliday, events[dateKey]);
+
+      calendarEl.appendChild(dayEl);
+    }
+
+    monthYearEl.innerText = `${new Date(year, month).toLocaleString("default", { month: "long" })} ${year}`;
+  }
+
+  function getHolidays(year) {
+    const holidays = {};
+
+    holidays[`${year}-01-01`] = "New Year's Day";
+    holidays[`${year}-07-04`] = "Independence Day";
+    holidays[`${year}-12-25`] = "Christmas Day";
+
+    const easter = getEasterDate(year);
+    holidays[formatDate(easter)] = "Easter Sunday";
+
+    const mothersDay = nthWeekdayOfMonth(year, 4, 0, 1);
+    holidays[formatDate(mothersDay)] = "Mother's Day";
+
+    const fathersDay = nthWeekdayOfMonth(year, 5, 0, 2);
+    holidays[formatDate(fathersDay)] = "Father's Day";
+
+    return holidays;
+  }
+
+  function nthWeekdayOfMonth(year, month, weekday, n) {
+    let date = new Date(year, month, 1);
+    let count = 0;
+    while (true) {
+      if (date.getDay() === weekday) {
+        if (count === n) break;
+        count++;
+      }
+      date.setDate(date.getDate() + 1);
+    }
+    return date;
+  }
+
+  function getEasterDate(year) {
+    const f = Math.floor,
+      G = year % 19,
+      C = f(year / 100),
+      H = (C - f(C / 4) - f((8 * C + 13) / 25) + 19 * G + 15) % 30,
+      I = H - f(H / 28) * (1 - f(H / 28) * f(29 / (H + 1)) * f((21 - G) / 11)),
+      J = (year + f(year / 4) + I + 2 - C + f(C / 4)) % 7,
+      L = I - J,
+      month = 3 + f((L + 40) / 44),
+      day = L + 28 - 31 * f(month / 4);
+    return new Date(year, month - 1, day);
+  }
+
+  function formatDate(date) {
+    return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+  }
+
+  function prevMonth() {
+    currentMonth--;
+    if (currentMonth < 0) {
+      currentMonth = 11;
+      currentYear--;
+    }
+    renderCalendar(currentMonth, currentYear);
+  }
+
+  function nextMonth() {
+    currentMonth++;
+    if (currentMonth > 11) {
+      currentMonth = 0;
+      currentYear++;
+    }
+    renderCalendar(currentMonth, currentYear);
+  }
+
+  function addEvent() {
+    const date = dateInput.value;
+    const name = nameInput.value.trim();
+    if (!date) {
+      alert("Please pick a date");
+      return;
+    }
+    if (!name) {
+      alert("Please enter event name");
+      return;
+    }
+    if(!events[date]) events[date] = [];
+    if(events[date].length >= 10) {
+      alert("Maximum 10 events per day!");
+      return;
+    }
+    events[date].push(name);
+    localStorage.setItem("events", JSON.stringify(events));
+    renderCalendar(currentMonth, currentYear);
+    dateInput.value = "";
+    nameInput.value = "";
+  }
+
+  function showPopup(dateKey, hasHoliday, dayEvents) {
+    popupDate.textContent = `Date: ${dateKey}`;
+    popupEvents.innerHTML = "";
+
+    const holidays = getHolidays(currentYear);
+
+    if (hasHoliday) {
+      const hDiv = document.createElement("div");
+      hDiv.textContent = `Holiday: ${holidays[dateKey]}`;
+      hDiv.style.fontWeight = "bold";
+      hDiv.style.marginBottom = "10px";
+      popupEvents.appendChild(hDiv);
+    }
+
+    if (dayEvents && dayEvents.length > 0) {
+      dayEvents.forEach((eventName, idx) => {
+        const evDiv = document.createElement("div");
+        evDiv.className = "event-item";
+        evDiv.textContent = eventName;
+
+        // Delete button for this event
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "Delete";
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
+          if (confirm(`Delete event: "${eventName}" on ${dateKey}?`)) {
+            events[dateKey].splice(idx, 1);
+            if(events[dateKey].length === 0) delete events[dateKey];
+            localStorage.setItem("events", JSON.stringify(events));
+            hidePopup();
+            renderCalendar(currentMonth, currentYear);
+          }
+        };
+
+        evDiv.appendChild(delBtn);
+        popupEvents.appendChild(evDiv);
+      });
+    } else if (!hasHoliday) {
+      popupEvents.textContent = "No events for this day.";
+    }
+
+    popupOverlay.style.display = "flex";
+  }
+
+  function hidePopup() {
+    popupOverlay.style.display = "none";
+  }
+
+  backBtn.onclick = hidePopup;
+  prevBtn.onclick = prevMonth;
+  nextBtn.onclick = nextMonth;
+  addEventBtn.onclick = addEvent;
+
+  renderCalendar(currentMonth, currentYear);
+})();
+</script>
+
+</body>
+</html>
